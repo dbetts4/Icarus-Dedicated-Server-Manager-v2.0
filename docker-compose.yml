@@ -1,0 +1,32 @@
+services:
+  idsm:
+    build: .
+    container_name: icarus-ds-manager
+    restart: unless-stopped
+    labels:
+      - "net.unraid.docker.webui=http://[IP]:[PORT:8080]"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "8080:8080/tcp"             # IDSM Web Dashboard
+      - "17778-17787:17778-17787/udp"  # Game Ports (up to 10 instances)
+      - "27016-27025:27016-27025/udp"  # Query Ports (up to 10 instances)
+    volumes:
+      - ./docker_data/config:/config
+      - ./docker_data/server:/server
+      - ./docker_data/saves:/saves
+    environment:
+      - PUID=99
+      - PGID=100
+      - TZ=UTC
+      - IDSM_PORT=8080
+      - IDSM_DASHBOARD_PASSWORD=
+      # Optional Tailscale integration
+      - TAILSCALE_AUTH_KEY=
+      - TAILSCALE_HOSTNAME=icarus-manager
+      - TAILSCALE_USE_SSH=true
+      - TAILSCALE_ACCEPT_ROUTES=true
+      - TAILSCALE_ADVERTISE_ROUTES=

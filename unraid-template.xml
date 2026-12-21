@@ -1,0 +1,140 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>IcarusDS-Manager</Name>
+  <Repository>yourusername/icarus-ds-manager:latest</Repository>
+  <Registry>https://hub.docker.com/r/yourusername/icarus-ds-manager/</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/yourusername/icarus-ds-manager/issues</Support>
+  <Project>https://github.com/yourusername/icarus-ds-manager</Project>
+  <Overview>Icarus Dedicated Server Manager (IDSM) with a compact UniFi-inspired Web UI, zero-clone shared server binaries across multiple instances, live console logs, browser save upload/download, automated backups/restore, Discord webhooks, and optional built-in Tailscale remote access.</Overview>
+  <Category>GameServers: Tools:Utilities Status:Stable</Category>
+  <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/yourusername/icarus-ds-manager/main/icon.png</Icon>
+  <ExtraParams>--cap-add=NET_ADMIN --cap-add=NET_RAW --device /dev/net/tun</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Description>Icarus Dedicated Server Manager (IDSM) — runs multiple Icarus Dedicated Server instances sharing a single ~10.5 GB Server_Master install via lightweight symlinks/hardlinks, managed through a sleek browser dashboard with optional built-in Tailscale.</Description>
+  <Networking>
+    <Mode>bridge</Mode>
+    <Publish>
+      <Port>
+        <HostPort>8080</HostPort>
+        <ContainerPort>8080</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+      <Port>
+        <HostPort>17778-17787</HostPort>
+        <ContainerPort>17778-17787</ContainerPort>
+        <Protocol>udp</Protocol>
+      </Port>
+      <Port>
+        <HostPort>27016-27025</HostPort>
+        <ContainerPort>27016-27025</ContainerPort>
+        <Protocol>udp</Protocol>
+      </Port>
+    </Publish>
+  </Networking>
+  <Data>
+    <Volume>
+      <HostDir>/mnt/user/appdata/icarus-manager/config</HostDir>
+      <ContainerDir>/config</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+    <Volume>
+      <HostDir>/mnt/user/appdata/icarus-manager/server</HostDir>
+      <ContainerDir>/server</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+    <Volume>
+      <HostDir>/mnt/user/appdata/icarus-manager/saves</HostDir>
+      <ContainerDir>/saves</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+  </Data>
+  <Environment>
+    <Variable>
+      <Value></Value>
+      <Name>IDSM_DASHBOARD_PASSWORD</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value></Value>
+      <Name>TAILSCALE_AUTH_KEY</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>icarus-manager</Value>
+      <Name>TAILSCALE_HOSTNAME</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>true</Value>
+      <Name>TAILSCALE_USE_SSH</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>true</Value>
+      <Name>TAILSCALE_ACCEPT_ROUTES</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value></Value>
+      <Name>TAILSCALE_ADVERTISE_ROUTES</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>/config/tailscale</Value>
+      <Name>TAILSCALE_STATE_DIR</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>99</Value>
+      <Name>PUID</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>100</Value>
+      <Name>PGID</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>UTC</Value>
+      <Name>TZ</Name>
+      <Mode/>
+    </Variable>
+  </Environment>
+  <Labels/>
+
+  <!-- Network Ports -->
+  <Config Name="IDSM Web UI Port" Target="8080" Default="8080" Mode="tcp" Description="Port for the IDSM NiceGUI Web Dashboard" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Game Ports (UDP Range)" Target="17778-17787" Default="17778-17787" Mode="udp" Description="Pre-mapped UDP Game Port range supporting up to 10 simultaneous Icarus instances automatically" Type="Port" Display="always" Required="true" Mask="false">17778-17787</Config>
+  <Config Name="Query Ports (UDP Range)" Target="27016-27025" Default="27016-27025" Mode="udp" Description="Pre-mapped UDP Query Port range supporting up to 10 simultaneous Icarus instances automatically" Type="Port" Display="always" Required="true" Mask="false">27016-27025</Config>
+
+  <!-- Paths -->
+  <Config Name="Config &amp; Backups" Target="/config" Default="/mnt/user/appdata/icarus-manager/config" Mode="rw" Description="Stores host configs, backups, Wine prefix, and Tailscale state" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/config</Config>
+  <Config Name="Server Files (Shared)" Target="/server" Default="/mnt/user/appdata/icarus-manager/server" Mode="rw" Description="Stores single shared Server_Master (~10.5 GB) and lightweight Server_Instances shells" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/server</Config>
+  <Config Name="Prospect Saves" Target="/saves" Default="/mnt/user/appdata/icarus-manager/saves" Mode="rw" Description="Prospect .json save files (also uploadable/downloadable directly in the Web UI)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/saves</Config>
+
+  <!-- Security -->
+  <Config Name="Dashboard Password (Optional)" Target="IDSM_DASHBOARD_PASSWORD" Default="" Mode="" Description="Optional password/PIN to lock the Web UI (can also be configured inside Settings)" Type="Variable" Display="always" Required="false" Mask="true"/>
+
+  <!-- Tailscale Configuration -->
+  <Config Name="Tailscale Auth Key" Target="TAILSCALE_AUTH_KEY" Default="" Mode="" Description="Optional: Tailscale Auth Key to join this container directly to your Tailnet" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Tailscale Hostname" Target="TAILSCALE_HOSTNAME" Default="icarus-manager" Mode="" Description="Hostname this container uses on your Tailnet" Type="Variable" Display="advanced" Required="false" Mask="false">icarus-manager</Config>
+  <Config Name="Tailscale Enable SSH" Target="TAILSCALE_USE_SSH" Default="true" Mode="" Description="Enable Tailscale SSH access into the container (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Tailscale Accept Routes" Target="TAILSCALE_ACCEPT_ROUTES" Default="true" Mode="" Description="Accept routes advertised by other Tailscale nodes (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Tailscale Advertise Routes" Target="TAILSCALE_ADVERTISE_ROUTES" Default="" Mode="" Description="Optional: Subnets to advertise (e.g. 192.168.1.0/24)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Tailscale State Directory" Target="TAILSCALE_STATE_DIR" Default="/config/tailscale" Mode="" Description="Persistent Tailscale state directory so re-auth is not needed on restart" Type="Variable" Display="advanced" Required="false" Mask="false">/config/tailscale</Config>
+
+  <!-- Permissions & Locale -->
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Unraid User ID (default 99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Unraid Group ID (default 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Timezone" Target="TZ" Default="UTC" Mode="" Description="Container timezone (e.g. America/New_York)" Type="Variable" Display="advanced" Required="false" Mask="false">UTC</Config>
+</Container>

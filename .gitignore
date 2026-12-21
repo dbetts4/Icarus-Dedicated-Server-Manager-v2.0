@@ -1,0 +1,32 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# PyInstaller build artifacts (attach dist/IDSM.exe to GitHub Releases instead)
+build/
+dist/
+*.spec
+*.exe
+
+# Local backups & IDE settings
+_backup_*/
+.vscode/
+
+# Runtime server data, configs, saves & backups (never commit user/server files)
+Server_Master/
+Server_Instances/
+Host_Configs/
+Backups/
+Dedicated_Server_Saves/
+config/
+saves/
+server/
+docker_data/
+host_configs.json
+app_configs.json
+update_script.txt
+silent_*.txt

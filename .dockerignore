@@ -1,0 +1,23 @@
+# Exclude local dev, build artifacts, backups, and gigabyte game server files
+.venv/
+.vscode/
+.git/
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+screenshots/
+*.spec
+*.exe
+_backup_*/
+Server_Master/
+Server_Instances/
+Backups/
+Host_Configs/
+Dedicated_Server_Saves/
+config/
+saves/
+server/
+host_configs.json
+app_configs.json
