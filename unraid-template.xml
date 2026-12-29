@@ -66,6 +66,11 @@
     </Variable>
     <Variable>
       <Value></Value>
+      <Name>TAILSCALE_LOGIN_SERVER</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value></Value>
       <Name>TAILSCALE_AUTH_KEY</Name>
       <Mode/>
     </Variable>
@@ -125,8 +130,9 @@
   <!-- Security -->
   <Config Name="Dashboard Password (Optional)" Target="IDSM_DASHBOARD_PASSWORD" Default="" Mode="" Description="Optional password/PIN to lock the Web UI (can also be configured inside Settings)" Type="Variable" Display="always" Required="false" Mask="true"/>
 
-  <!-- Tailscale Configuration -->
-  <Config Name="Tailscale Auth Key" Target="TAILSCALE_AUTH_KEY" Default="" Mode="" Description="Optional: Tailscale Auth Key to join this container directly to your Tailnet" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <!-- Tailscale / Headscale Configuration -->
+  <Config Name="Tailscale / Headscale Auth Key" Target="TAILSCALE_AUTH_KEY" Default="" Mode="" Description="Optional: Tailscale Auth Key or Headscale Pre-Auth Key to join your mesh automatically" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Headscale Login Server (Optional)" Target="TAILSCALE_LOGIN_SERVER" Default="" Mode="" Description="Optional: Custom Headscale control server URL (e.g. https://headscale.yourdomain.com). Leave empty for standard Tailscale." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Tailscale Hostname" Target="TAILSCALE_HOSTNAME" Default="icarus-manager" Mode="" Description="Hostname this container uses on your Tailnet" Type="Variable" Display="advanced" Required="false" Mask="false">icarus-manager</Config>
   <Config Name="Tailscale Enable SSH" Target="TAILSCALE_USE_SSH" Default="true" Mode="" Description="Enable Tailscale SSH access into the container (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="Tailscale Accept Routes" Target="TAILSCALE_ACCEPT_ROUTES" Default="true" Mode="" Description="Accept routes advertised by other Tailscale nodes (true/false)" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>

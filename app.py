@@ -525,6 +525,12 @@ def main_page(request: Request):
     # --- Helper Actions ---
 
     def set_view(view_name: str) -> None:
+        if state["view"] == "instances" and view_name != "instances":
+            state["card_refs"].clear()
+        if state["view"] == "updates" and view_name != "updates":
+            state["update_log_box"] = None
+            state["update_progress"] = None
+            state["update_status_lbl"] = None
         state["view"] = view_name
         nav_rail.refresh()
         top_tab_area.refresh()
@@ -1968,61 +1974,66 @@ def main_page(request: Request):
                 banner_prog.props(remove="indeterminate")
                 banner_prog.value = manager.update_status.get("progress", 0.0)
 
-        # Live-update compact Instance Cards without full DOM rebuild
-        for name, refs in list(state["card_refs"].items()):
-            d = manager.hosts.get(name)
-            if not d:
-                continue
-            s = d.get("settings", {})
-            status = d.get("status", "Offline")
-            dot_hex, _, status_text = _status_meta(status)
-            is_running = status in ("Starting...", "Ready", "Running", "Saving...")
-            players = d.get("players_online", 0)
-            max_p = s.get("max_players", 8)
+        # Live-update compact Instance Cards without full DOM rebuild (only when Instances view is mounted)
+        if state["view"] == "instances":
+            for name, refs in list(state["card_refs"].items()):
+                d = manager.hosts.get(name)
+                if not d or refs["uptime_lbl"].is_deleted:
+                    state["card_refs"].pop(name, None)
+                    continue
+                s = d.get("settings", {})
+                status = d.get("status", "Offline")
+                dot_hex, _, status_text = _status_meta(status)
+                is_running = status in ("Starting...", "Ready", "Running", "Saving...")
+                players = d.get("players_online", 0)
+                max_p = s.get("max_players", 8)
 
-            refs["dot"].style(f"background: {dot_hex};")
-            refs["st_lbl"].text = f"{status_text} · {d.get('save_file')}"
-            refs["p_lbl"].text = f"{players}/{max_p}"
-            p_cls = "items-center gap-1 px-2.5 py-1 rounded-full shrink-0 " + (
-                "bg-[#006FFF]/15 text-[#006FFF]" if players > 0 else "idsm-surface-muted idsm-muted"
-            )
-            refs["p_pill"].classes(replace=p_cls)
-            refs["uptime_lbl"].text = f"Uptime {d.get('uptime', '00:00:00')}"
-            refs["cpu_lbl"].text = d.get("cpu", "0%")
-            refs["cpu_bar"].value = min(1.0, d.get("cpu_num", 0.0) / 100.0)
-            refs["ram_lbl"].text = d.get("ram", "0 MB")
-            refs["ram_bar"].value = min(1.0, d.get("ram_mb", 0) / 8192.0)
+                refs["dot"].style(f"background: {dot_hex};")
+                refs["st_lbl"].text = f"{status_text} · {d.get('save_file')}"
+                refs["p_lbl"].text = f"{players}/{max_p}"
+                p_cls = "items-center gap-1 px-2.5 py-1 rounded-full shrink-0 " + (
+                    "bg-[#006FFF]/15 text-[#006FFF]" if players > 0 else "idsm-surface-muted idsm-muted"
+                )
+                refs["p_pill"].classes(replace=p_cls)
+                refs["uptime_lbl"].text = f"Uptime {d.get('uptime', '00:00:00')}"
+                refs["cpu_lbl"].text = d.get("cpu", "0%")
+                refs["cpu_bar"].value = min(1.0, d.get("cpu_num", 0.0) / 100.0)
+                refs["ram_lbl"].text = d.get("ram", "0 MB")
+                refs["ram_bar"].value = min(1.0, d.get("ram_mb", 0) / 8192.0)
 
-            refs["btn_power"].props(f"icon={'stop' if is_running else 'play_arrow'} flat round dense size=sm color={'warning' if is_running else 'positive'}")
+                refs["btn_power"].props(f"icon={'stop' if is_running else 'play_arrow'} flat round dense size=sm color={'warning' if is_running else 'positive'}")
 
-            # Refresh segmented timeline bar every 5 seconds
-            if tick_counter["n"] % 5 == 0:
-                refs["timeline"].content = _build_timeline_html(name, status)
+                # Refresh segmented timeline bar every 5 seconds
+                if tick_counter["n"] % 5 == 0:
+                    refs["timeline"].content = _build_timeline_html(name, status)
 
         # Live-update Open Instance Inspector Drawer
         dref = state["detail_refs"]
-        if dref and dref.get("host") in manager.hosts:
-            hn = dref["host"]
-            hd = manager.hosts[hn]
-            hs = hd.get("settings", {})
-            _, badge_cls, st_txt = _status_meta(hd.get("status", "Offline"))
-            dref["status_badge"].text = st_txt
-            dref["status_badge"].classes(replace=f"text-xs font-semibold px-2 py-0.5 rounded-full {badge_cls}")
-            dref["players"].text = f"{hd.get('players_online', 0)} / {hs.get('max_players', 8)}"
-            dref["cpu"].text = hd.get("cpu", "0%")
-            dref["ram"].text = hd.get("ram", "0 MB")
-            dref["uptime"].text = hd.get("uptime", "00:00:00")
-            dref["saved"].text = f"Last saved: {hd.get('last_saved', 'Never')}"
-            if tick_counter["n"] % 3 == 0 and state["selected_tab"] == "overview":
-                _refresh_console(hn)
+        if dref and dref.get("host") in manager.hosts and state["selected_host"] == dref.get("host"):
+            if dref["uptime"].is_deleted:
+                state["detail_refs"].clear()
+            else:
+                hn = dref["host"]
+                hd = manager.hosts[hn]
+                hs = hd.get("settings", {})
+                _, badge_cls, st_txt = _status_meta(hd.get("status", "Offline"))
+                dref["status_badge"].text = st_txt
+                dref["status_badge"].classes(replace=f"text-xs font-semibold px-2 py-0.5 rounded-full {badge_cls}")
+                dref["players"].text = f"{hd.get('players_online', 0)} / {hs.get('max_players', 8)}"
+                dref["cpu"].text = hd.get("cpu", "0%")
+                dref["ram"].text = hd.get("ram", "0 MB")
+                dref["uptime"].text = hd.get("uptime", "00:00:00")
+                dref["saved"].text = f"Last saved: {hd.get('last_saved', 'Never')}"
+                if tick_counter["n"] % 3 == 0 and state["selected_tab"] == "overview":
+                    _refresh_console(hn)
 
         # Live-update SteamCMD console view
-        if state["view"] == "updates" and state.get("update_log_box"):
+        if state["view"] == "updates" and state.get("update_log_box") and not state["update_log_box"].is_deleted:
             us = manager.update_status
             state["update_log_box"].text = "\n".join(manager.update_log_lines) or "Ready."
-            if state.get("update_progress"):
+            if state.get("update_progress") and not state["update_progress"].is_deleted:
                 state["update_progress"].value = us.get("progress", 0.0)
-            if state.get("update_status_lbl"):
+            if state.get("update_status_lbl") and not state["update_status_lbl"].is_deleted:
                 state["update_status_lbl"].text = (
                     f"Local Build: {us.get('local_build') or 'Not Installed'} · "
                     f"Remote Build: {us.get('remote_build') or 'Unknown'} · {us.get('message')}"

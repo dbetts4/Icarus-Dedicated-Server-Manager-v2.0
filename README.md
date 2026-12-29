@@ -140,7 +140,8 @@ docker compose up -d
 | `IDSM_PORT` | `8080` | Internal port for the web dashboard. |
 | `IDSM_DASHBOARD_PASSWORD` | *(empty)* | Optional password/PIN to lock the dashboard (can also be set in Settings). |
 | `HOST_IP` | *(auto)* | Optional override for your Unraid LAN IP shown in Direct Connect. |
-| `TAILSCALE_AUTH_KEY` | *(empty)* | Optional Tailscale key to join your Tailnet automatically. |
+| `TAILSCALE_LOGIN_SERVER` | *(empty)* | Optional custom Headscale server URL (e.g., `https://headscale.yourdomain.com`). Leave empty for standard Tailscale. |
+| `TAILSCALE_AUTH_KEY` | *(empty)* | Optional Tailscale auth key or Headscale pre-auth key to join your mesh automatically. |
 | `TAILSCALE_HOSTNAME` | `icarus-manager` | Name of this container on your Tailnet. |
 | `TAILSCALE_USE_SSH` | `true` | Allow Tailscale SSH into the container. |
 | `TAILSCALE_ACCEPT_ROUTES` | `true` | Accept routes shared by other devices on your Tailnet. |

@@ -46,6 +46,9 @@ if [ -n "$TAILSCALE_AUTH_KEY" ] || [ -f "$TS_STATE_DIR/tailscaled.state" ]; then
     done
 
     UP_ARGS=(--hostname="${TAILSCALE_HOSTNAME:-icarus-manager}")
+    if [ -n "$TAILSCALE_LOGIN_SERVER" ]; then
+        UP_ARGS+=(--login-server="$TAILSCALE_LOGIN_SERVER")
+    fi
     if [ -n "$TAILSCALE_AUTH_KEY" ]; then
         UP_ARGS+=(--authkey="$TAILSCALE_AUTH_KEY")
     fi
@@ -76,8 +79,9 @@ if [ "$PUID" != "0" ]; then
     if ! getent passwd "$PUID" >/dev/null 2>&1; then
         useradd -u "$PUID" -g "$PGID" -M -d /config -s /bin/bash idsm 2>/dev/null || true
     fi
-    chown "$PUID:$PGID" /config /server /saves "$WINEPREFIX" 2>/dev/null || true
-    chown -R "$PUID:$PGID" /opt/steamcmd 2>/dev/null || true
+    chown "$PUID:$PGID" /config /server /saves 2>/dev/null || true
+    chown "$PUID:$PGID" /config/app_configs.json /config/host_configs.json 2>/dev/null || true
+    chown -R "$PUID:$PGID" "$WINEPREFIX" /opt/steamcmd 2>/dev/null || true
     # Only chown data subdirs if top-level owner differs (fast on 10.5 GB Unraid shares!)
     for d in /config/Backups /config/Host_Configs /server/Server_Master /server/Server_Instances /saves; do
         if [ -d "$d" ] && [ "$(stat -c %u "$d" 2>/dev/null)" != "$PUID" ]; then
@@ -86,13 +90,21 @@ if [ "$PUID" != "0" ]; then
     done
 fi
 
+# Warn if host vm.max_map_count is low for Unreal Engine under Wine
+if [ -r /proc/sys/vm/max_map_count ]; then
+    MAP_COUNT=$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)
+    if [ "$MAP_COUNT" -gt 0 ] && [ "$MAP_COUNT" -lt 262144 ]; then
+        echo "[!] Warning: host vm.max_map_count is $MAP_COUNT (< 262144). If Icarus crashes under Wine, run on the host: sysctl -w vm.max_map_count=262144"
+    fi
+fi
+
 # 5. Initialize 64-bit Wine prefix once on first run (non-interactive, bounded timeout)
 if [ ! -f "$WINEPREFIX/system.reg" ]; then
     echo "[*] Initializing 64-bit Wine prefix at $WINEPREFIX..."
     if [ "$PUID" != "0" ]; then
-        timeout 30 gosu "$PUID:$PGID" wineboot --init >/dev/null 2>&1 || true
+        timeout 45 gosu "$PUID:$PGID" wineboot --init 2>&1 || true
     else
-        timeout 30 wineboot --init >/dev/null 2>&1 || true
+        timeout 45 wineboot --init 2>&1 || true
     fi
 fi
 

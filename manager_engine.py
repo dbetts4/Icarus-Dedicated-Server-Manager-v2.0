@@ -193,6 +193,8 @@ class ServerManager:
         self.app_settings = self.load_app_settings()
         self.hosts: Dict[str, dict] = self.load_configs()
         self.active_processes: Dict[str, psutil.Process] = {}
+        self.active_popens: Dict[str, subprocess.Popen] = {}
+        self.rapid_crash_counts: Dict[str, int] = {}
         self.metrics_history: Dict[str, deque] = {}
         self.host_locks: Dict[str, threading.Lock] = {}
 
@@ -951,17 +953,38 @@ class ServerManager:
             if not IS_WINDOWS:
                 env.setdefault("WINEDEBUG", "-all")
 
+            # Capture stdout/stderr into per-instance launcher log so early Wine/OS crashes are always visible
+            launcher_log_path = self.get_launcher_log_path(name)
+            os.makedirs(os.path.dirname(launcher_log_path), exist_ok=True)
+            try:
+                log_fh = open(launcher_log_path, "w", encoding="utf-8", errors="replace")
+                log_fh.write(f"[IDSM {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Launching: {' '.join(launch_cmd)}\n")
+                log_fh.write(f"[IDSM] Working dir: {os.path.dirname(exe)}\n")
+                log_fh.flush()
+            except OSError:
+                log_fh = None
+
             try:
                 proc = subprocess.Popen(
                     launch_cmd,
                     cwd=os.path.dirname(exe),
                     env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stdout=log_fh if log_fh is not None else subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT if log_fh is not None else subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0,
                 )
             except Exception as e:
+                if log_fh is not None:
+                    log_fh.write(f"[IDSM ERROR] Failed to start process: {e}\n")
+                    log_fh.close()
                 return False, f"Failed to start process: {e}"
+            finally:
+                # Child process inherited the file descriptor; parent can close its handle safely
+                if log_fh is not None:
+                    try:
+                        log_fh.close()
+                    except OSError:
+                        pass
 
             try:
                 proc_obj = psutil.Process(proc.pid)
@@ -973,6 +996,7 @@ class ServerManager:
                 proc_obj = psutil.Process(proc.pid)
 
             self.active_processes[name] = proc_obj
+            self.active_popens[name] = proc
             h.update(
                 {
                     "status": "Starting...",
@@ -1002,7 +1026,9 @@ class ServerManager:
         h = self.hosts[name]
         h["auto_restart"] = False
         h["status"] = "Stopping..."
+        self.rapid_crash_counts[name] = 0
         proc = self.active_processes.pop(name)
+        self.active_popens.pop(name, None)
 
         try:
             if IS_WINDOWS:
@@ -1082,17 +1108,75 @@ class ServerManager:
             if not proc or not h:
                 break
             try:
-                if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                popen = self.active_popens.get(name)
+                exit_code = popen.poll() if popen is not None else None
+                is_dead = (not proc.is_running()) or (proc.status() == psutil.STATUS_ZOMBIE)
+                if is_dead:
+                    # On Linux/Wine, start.exe may hand off to the real game PID before exiting
+                    if not IS_WINDOWS:
+                        port_num = int(h.get("settings", {}).get("port", 17778))
+                        real_p = self._find_real_game_process(port_num)
+                        if real_p and real_p.pid != proc.pid and real_p.is_running():
+                            self.active_processes[name] = real_p
+                            self.active_popens.pop(name, None)
+                            time.sleep(2)
+                            continue
+
+                    uptime_sec = time.time() - h.get("start_time", time.time())
+                    if exit_code is None and popen is not None:
+                        try:
+                            exit_code = popen.wait(timeout=1)
+                        except Exception:
+                            pass
+
                     h["status"] = "Crashed"
                     h["players_online"] = 0
                     self.active_processes.pop(name, None)
-                    self.send_discord_notification(name, f"⚠️ Server **{name}** has CRASHED.")
+                    self.active_popens.pop(name, None)
+
+                    # Append crash summary to launcher log & container stderr so Docker logs always explain why
+                    crash_note = f"[IDSM {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Instance '{name}' exited unexpectedly (exit_code={exit_code}, uptime={uptime_sec:.1f}s)."
+                    launcher_log = self.get_launcher_log_path(name)
+                    try:
+                        with open(launcher_log, "a", encoding="utf-8", errors="replace") as lf:
+                            lf.write("\n" + crash_note + "\n")
+                    except OSError:
+                        pass
+                    print(crash_note, file=sys.stderr, flush=True)
+                    tail_out = self._read_tail_file(launcher_log, max_lines=15)
+                    if tail_out:
+                        print(f"[IDSM] Last launcher output for '{name}':\n{tail_out}", file=sys.stderr, flush=True)
+
+                    if uptime_sec < 20.0:
+                        self.rapid_crash_counts[name] = self.rapid_crash_counts.get(name, 0) + 1
+                    else:
+                        self.rapid_crash_counts[name] = 0
+
+                    self.send_discord_notification(name, f"⚠️ Server **{name}** has CRASHED (exit code `{exit_code}`).")
                     if h.get("auto_restart"):
-                        self.send_discord_notification(name, f"🔄 Server **{name}** is AUTO-RESTARTING in 5s...")
-                        time.sleep(5)
-                        if h.get("auto_restart") and not self.update_status.get("is_updating"):
-                            self.launch_server(name)
+                        if self.rapid_crash_counts.get(name, 0) >= 3:
+                            h["auto_restart"] = False
+                            stop_msg = (
+                                f"[IDSM] Auto-restart paused for '{name}' after 3 consecutive rapid crashes. "
+                                "Check the Live Console (idsm_launcher.log) or host vm.max_map_count."
+                            )
+                            print(stop_msg, file=sys.stderr, flush=True)
+                            try:
+                                with open(launcher_log, "a", encoding="utf-8", errors="replace") as lf:
+                                    lf.write(stop_msg + "\n")
+                            except OSError:
+                                pass
+                            self.send_discord_notification(name, f"🛑 Auto-restart paused for **{name}** after 3 rapid crashes. Check Live Console for details.")
+                        else:
+                            self.send_discord_notification(name, f"🔄 Server **{name}** is AUTO-RESTARTING in 5s...")
+                            time.sleep(5)
+                            if h.get("auto_restart") and not self.update_status.get("is_updating"):
+                                self.launch_server(name)
                     break
+
+                # Reset rapid crash counter once server stays alive cleanly
+                if (time.time() - h.get("start_time", time.time())) >= 30.0:
+                    self.rapid_crash_counts[name] = 0
 
                 # Detect transition from Starting... -> Ready via log or A2S query
                 query_port = int(h.get("settings", {}).get("query_port", 27016))
@@ -1124,6 +1208,22 @@ class ServerManager:
     # Live Log Tailing & Readiness Detection
     # ------------------------------------------------------------------
 
+    def get_launcher_log_path(self, name: str) -> str:
+        return os.path.join(self.instances_dir, name, "Icarus", "Saved", "Logs", "idsm_launcher.log")
+
+    def _read_tail_file(self, path: str, max_lines: int = 250) -> str:
+        if not path or not os.path.exists(path):
+            return ""
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - 131072))
+                raw = f.read().decode("utf-8", errors="replace")
+            return "\n".join(raw.splitlines()[-max_lines:])
+        except Exception as e:
+            return f"Unable to read log file: {e}"
+
     def get_instance_log_path(self, name: str) -> Optional[str]:
         logs_dir = os.path.join(self.instances_dir, name, "Icarus", "Saved", "Logs")
         primary = os.path.join(logs_dir, "Icarus.log")
@@ -1131,27 +1231,34 @@ class ServerManager:
             return primary
         if os.path.exists(logs_dir):
             log_files = [
-                os.path.join(logs_dir, f) for f in os.listdir(logs_dir) if f.lower().endswith(".log")
+                os.path.join(logs_dir, f)
+                for f in os.listdir(logs_dir)
+                if f.lower().endswith(".log") and f.lower() != "idsm_launcher.log"
             ]
             if log_files:
                 return max(log_files, key=os.path.getmtime)
         return None
 
     def read_instance_log(self, name: str, max_lines: int = 250) -> str:
-        log_path = self.get_instance_log_path(name)
-        if not log_path or not os.path.exists(log_path):
+        game_log = self.get_instance_log_path(name)
+        launcher_log = self.get_launcher_log_path(name)
+        has_game = bool(game_log and os.path.exists(game_log))
+        has_launcher = bool(launcher_log and os.path.exists(launcher_log))
+
+        if not has_game and not has_launcher:
             return "No log file found yet. Start the server to begin streaming logs."
-        try:
-            with open(log_path, "rb") as f:
-                f.seek(0, os.SEEK_END)
-                size = f.tell()
-                # Read up to last 128 KB for snappy tailing
-                f.seek(max(0, size - 131072))
-                raw = f.read().decode("utf-8", errors="replace")
-            lines = raw.splitlines()
-            return "\n".join(lines[-max_lines:])
-        except Exception as e:
-            return f"Unable to read log file: {e}"
+
+        # If the server crashed before Unreal wrote a fresh Icarus.log, surface launcher/Wine stderr prominently
+        start_t = self.hosts.get(name, {}).get("start_time", 0.0)
+        game_is_fresh = has_game and (os.path.getmtime(game_log) >= start_t - 2)
+        if has_launcher and (not has_game or (self.hosts.get(name, {}).get("status") == "Crashed" and not game_is_fresh)):
+            launcher_txt = self._read_tail_file(launcher_log, max_lines=max_lines)
+            if has_game:
+                game_txt = self._read_tail_file(game_log, max_lines=40)
+                return f"--- Launcher / Wine Output (idsm_launcher.log) ---\n{launcher_txt}\n\n--- Previous Icarus.log ---\n{game_txt}"
+            return f"--- Launcher / Wine Output (idsm_launcher.log) ---\n{launcher_txt}"
+
+        return self._read_tail_file(game_log, max_lines=max_lines)
 
     def _check_log_indicates_ready(self, name: str, start_time: float) -> bool:
         log_path = self.get_instance_log_path(name)

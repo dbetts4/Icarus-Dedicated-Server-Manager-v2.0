@@ -24,7 +24,8 @@ services:
       - TZ=UTC
       - IDSM_PORT=8080
       - IDSM_DASHBOARD_PASSWORD=
-      # Optional Tailscale integration
+      # Optional Tailscale / Headscale integration
+      - TAILSCALE_LOGIN_SERVER=
       - TAILSCALE_AUTH_KEY=
       - TAILSCALE_HOSTNAME=icarus-manager
       - TAILSCALE_USE_SSH=true
