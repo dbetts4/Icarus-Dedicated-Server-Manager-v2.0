@@ -22,6 +22,7 @@ An easy-to-use dedicated server manager for Icarus. Run it as a standalone app o
 
 - [Windows Desktop Setup](#windows-desktop-setup)
 - [Unraid & Docker Setup](#unraid--docker-setup)
+- [Updating IDSM](#updating-idsm)
 - [Remote Play with Tailscale](#remote-play-with-tailscale-dockerunraid)
 - [How to Use IDSM](#how-to-use-idsm)
 - [Moving Servers from Desktop to Unraid](#moving-servers-from-desktop-to-unraid)
@@ -108,6 +109,7 @@ docker run -d \
   --name IcarusDS-Manager \
   --restart unless-stopped \
   --cap-add=NET_ADMIN --cap-add=NET_RAW --device /dev/net/tun \
+  -l net.unraid.docker.webui="http://[IP]:[PORT:8080]" \
   -p 8080:8080/tcp \
   -p 17778-17787:17778-17787/udp \
   -p 27016-27025:27016-27025/udp \
@@ -143,9 +145,7 @@ If port `8080` is already in use on your Unraid server, change `-p 8080:8080/tcp
 | `27016-27025` | UDP | Query ports for up to 10 servers automatically. |
 
 <details>
-<summary>Advanced: Environment Variables & Updating the Container</summary>
-
-#### Environment Variables
+<summary>Advanced: Environment Variables</summary>
 
 | Variable | Default | What It Does |
 | :--- | :--- | :--- |
@@ -162,25 +162,80 @@ If port `8080` is already in use on your Unraid server, change `-p 8080:8080/tcp
 | `TAILSCALE_ADVERTISE_ROUTES` | *(empty)* | Optional local subnet to share over Tailscale. |
 | `TAILSCALE_STATE_DIR` | `/config/tailscale` | Keeps your Tailscale login saved across container restarts. |
 
-#### Updating IDSM on Docker / Unraid
-Your world saves, backups, and settings are stored outside the container, so updating will not wipe your data.
-
-If you installed with **Docker Compose**:
-1. Open your Unraid / Linux terminal and go into the folder where you installed IDSM (for example, `cd /mnt/user/appdata/Icarus-Dedicated-Server-Manager-v2.0`).
-2. Download the latest files:
-   - If you originally used `git clone`, run `git pull`.
-   - If you downloaded a ZIP from GitHub, download the new ZIP and overwrite the files in that folder (leave your `docker_data` folder untouched).
-3. Rebuild and restart the container:
-```bash
-docker compose up -d --build
-```
-
-If you installed with **Unraid CLI** (`docker build` + `docker run`):
-1. Open your Unraid terminal and go into your source folder (for example, `cd /mnt/user/appdata/icarus-manager/src`).
-2. Run `git pull` (or replace the files with the latest download from GitHub).
-3. Rebuild the image with `docker build -t idsm:latest .`, then stop/remove the old container (`docker rm -f IcarusDS-Manager`) and run your `docker run` command again (keeping the same `/config`, `/server`, and `/saves` folder paths).
-
 </details>
+
+---
+
+## Updating IDSM
+
+Your worlds, server configs, backups, and Tailscale login all live outside the app/container, so updating will never erase your data. Stop any running Icarus servers inside the dashboard first before updating.
+
+### Windows Desktop
+1. Close `IDSM.exe`.
+2. Download the latest `IDSM.exe` from the [Releases](https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0/releases) page.
+3. Copy it into your existing IDSM folder and replace the old `IDSM.exe`, then double-click it to launch.
+
+### Unraid / Docker — Option 1: Docker Compose
+1. Open your Unraid / Linux terminal and go into the folder where your `docker-compose.yml` file lives (for example):
+   ```bash
+   cd /mnt/user/appdata/Icarus-Dedicated-Server-Manager-v2.0
+   ```
+2. Pull the latest files:
+   - If you installed with `git clone`, run:
+     ```bash
+     git pull
+     ```
+   - If you downloaded a ZIP from GitHub instead, download the new ZIP and overwrite the files in that folder (leave your `docker_data` folder untouched).
+3. Rebuild the image and restart the container in one command:
+   ```bash
+   docker compose up -d --build
+   ```
+
+### Unraid / Docker — Option 2: Unraid CLI (`docker build` + `docker run`)
+Running `docker build` alone only builds the new image — you also have to remove and recreate the container so it switches onto the new image. Your data in `/mnt/user/appdata/icarus-manager/` stays untouched.
+
+1. Open your Unraid terminal and go into your source folder:
+   ```bash
+   cd /mnt/user/appdata/icarus-manager/src
+   ```
+2. Download the updated files:
+   - If you cloned with git, run `git pull`.
+   - Otherwise copy the new `Dockerfile`, `.dockerignore`, `requirements.txt`, `start.sh`, `manager_engine.py`, and `app.py` into that folder.
+3. Rebuild the image:
+   ```bash
+   docker build -t idsm:latest .
+   ```
+4. Remove the old container and recreate it with the new image:
+   ```bash
+   docker rm -f IcarusDS-Manager
+
+   docker run -d \
+     --name IcarusDS-Manager \
+     --restart unless-stopped \
+     --cap-add=NET_ADMIN --cap-add=NET_RAW --device /dev/net/tun \
+     -l net.unraid.docker.webui="http://[IP]:[PORT:8080]" \
+     -p 8080:8080/tcp \
+     -p 17778-17787:17778-17787/udp \
+     -p 27016-27025:27016-27025/udp \
+     -v /mnt/user/appdata/icarus-manager/config:/config \
+     -v /mnt/user/appdata/icarus-manager/server:/server \
+     -v /mnt/user/appdata/icarus-manager/saves:/saves \
+     -e PUID=99 \
+     -e PGID=100 \
+     -e TZ=UTC \
+     idsm:latest
+   ```
+   - Adjust `-p 8080:8080/tcp` (for example `-p 8090:8080/tcp`) or `TZ` to match whatever you originally used.
+   - If you use Headscale, include `-e TAILSCALE_LOGIN_SERVER="https://your-headscale-url"` and `-e TAILSCALE_HOSTNAME="icarus-manager"` (you do not need a new auth key since your login state is saved in `/config/tailscale`).
+
+### Unraid / Docker — Option 3: Unraid Docker Template
+1. Open your Unraid terminal, go into your source folder (`cd /mnt/user/appdata/icarus-manager/src`), pull or copy the updated files, and run:
+   ```bash
+   docker build -t idsm:latest .
+   ```
+2. In the Unraid WebUI, go to the `Docker` tab, click `IcarusDS-Manager` -> `Edit`, scroll to the bottom, and click `Apply` (Unraid will recreate the container using the freshly built `idsm:latest` image while keeping all your settings).
+
+*(Optional: after updating via Option 2 or 3, you can run `docker image prune -f` to delete the old replaced image and reclaim disk space.)*
 
 ---
 
