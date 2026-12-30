@@ -10,13 +10,13 @@ PGID="${PGID:-100}"
 TS_STATE_DIR="${TAILSCALE_STATE_DIR:-/config/tailscale}"
 export HOME=/config
 export WINEARCH="${WINEARCH:-win64}"
-export WINEPREFIX="${WINEPREFIX:-/config/.wine}"
+export WINEPREFIX="${WINEPREFIX:-/tmp/wineprefix}"
 export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 export DISPLAY="${DISPLAY:-:99}"
 
 # 1. Ensure persistent volume directories exist
-mkdir -p /config /server /saves "$WINEPREFIX" "$TS_STATE_DIR" /var/run/tailscale
+mkdir -p /config /server /saves "$TS_STATE_DIR" /var/run/tailscale
 chmod 755 /var/run/tailscale
 
 # 2. Start virtual X display for headless Wine stability
@@ -81,7 +81,7 @@ if [ "$PUID" != "0" ]; then
     fi
     chown "$PUID:$PGID" /config /server /saves 2>/dev/null || true
     chown "$PUID:$PGID" /config/app_configs.json /config/host_configs.json 2>/dev/null || true
-    chown -R "$PUID:$PGID" "$WINEPREFIX" /opt/steamcmd 2>/dev/null || true
+    chown -R "$PUID:$PGID" /opt/steamcmd 2>/dev/null || true
     # Only chown data subdirs if top-level owner differs (fast on 10.5 GB Unraid shares!)
     for d in /config/Backups /config/Host_Configs /server/Server_Master /server/Server_Instances /saves; do
         if [ -d "$d" ] && [ "$(stat -c %u "$d" 2>/dev/null)" != "$PUID" ]; then
@@ -98,14 +98,19 @@ if [ -r /proc/sys/vm/max_map_count ]; then
     fi
 fi
 
-# 5. Initialize 64-bit Wine prefix once on first run (non-interactive, bounded timeout)
-if [ ! -f "$WINEPREFIX/system.reg" ]; then
-    echo "[*] Initializing 64-bit Wine prefix at $WINEPREFIX..."
-    if [ "$PUID" != "0" ]; then
-        timeout 45 gosu "$PUID:$PGID" wineboot --init 2>&1 || true
+# 5. Prepare a clean, verified 64-bit Wine prefix on local container storage (avoids Unraid FUSE/shfs corruption)
+if [ ! -f "$WINEPREFIX/drive_c/windows/system32/kernel32.dll" ]; then
+    echo "[*] Preparing 64-bit Wine prefix at $WINEPREFIX..."
+    rm -rf "$WINEPREFIX"
+    if [ -d "/opt/wineprefix-template" ]; then
+        cp -a /opt/wineprefix-template "$WINEPREFIX"
     else
-        timeout 45 wineboot --init 2>&1 || true
+        mkdir -p "$WINEPREFIX"
+        timeout 60 sh -c 'wineboot --init && wineserver -w' 2>&1 || true
     fi
+fi
+if [ "$PUID" != "0" ]; then
+    chown -R "$PUID:$PGID" "$WINEPREFIX" 2>/dev/null || true
 fi
 
 # 6. Launch unified NiceGUI IDSM dashboard (exec preserves SIGTERM for graceful server shutdown)

@@ -15,9 +15,10 @@ ENV IDSM_PORT=8080
 ENV STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh
 
 # Wine & SteamCMD home configuration for Icarus Dedicated Server (Windows binary)
+# Keep WINEPREFIX on fast local container storage (/tmp/wineprefix) to avoid Unraid FUSE/shfs corruption
 ENV HOME=/config
 ENV WINEARCH=win64
-ENV WINEPREFIX=/config/.wine
+ENV WINEPREFIX=/tmp/wineprefix
 ENV WINEDEBUG=-all
 ENV WINEDLLOVERRIDES="mscoree,mshtml="
 ENV DISPLAY=:99
@@ -58,6 +59,11 @@ RUN dpkg --add-architecture i386 && \
     # Install Tailscale
     && curl -fsSL https://tailscale.com/install.sh | sh \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Pre-build and verify a clean 64-bit Wine prefix template inside the image
+RUN DISPLAY= WINEARCH=win64 WINEPREFIX=/opt/wineprefix-template WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+    sh -c 'wineboot --init && wineserver -w' && \
+    test -f /opt/wineprefix-template/drive_c/windows/system32/kernel32.dll
 
 # 2. Install Python dependencies into an isolated venv (avoids Debian PEP 668 conflicts)
 WORKDIR /app
