@@ -163,12 +163,22 @@ If port `8080` is already in use on your Unraid server, change `-p 8080:8080/tcp
 | `TAILSCALE_STATE_DIR` | `/config/tailscale` | Keeps your Tailscale login saved across container restarts. |
 
 #### Updating IDSM on Docker / Unraid
-If you installed with Docker Compose:
+Your world saves, backups, and settings are stored outside the container, so updating will not wipe your data.
+
+If you installed with **Docker Compose**:
+1. Open your Unraid / Linux terminal and go into the folder where you installed IDSM (for example, `cd /mnt/user/appdata/Icarus-Dedicated-Server-Manager-v2.0`).
+2. Download the latest files:
+   - If you originally used `git clone`, run `git pull`.
+   - If you downloaded a ZIP from GitHub, download the new ZIP and overwrite the files in that folder (leave your `docker_data` folder untouched).
+3. Rebuild and restart the container:
 ```bash
-git pull
 docker compose up -d --build
 ```
-If you built locally with `docker build`, pull the latest code, rebuild with `docker build -t idsm:latest .`, and recreate the container (your `/config`, `/server`, and `/saves` volumes are kept intact).
+
+If you installed with **Unraid CLI** (`docker build` + `docker run`):
+1. Open your Unraid terminal and go into your source folder (for example, `cd /mnt/user/appdata/icarus-manager/src`).
+2. Run `git pull` (or replace the files with the latest download from GitHub).
+3. Rebuild the image with `docker build -t idsm:latest .`, then stop/remove the old container (`docker rm -f IcarusDS-Manager`) and run your `docker run` command again (keeping the same `/config`, `/server`, and `/saves` folder paths).
 
 </details>
 
