@@ -250,6 +250,7 @@ class ServerManager:
         if IS_WINDOWS:
             candidates = [
                 os.path.abspath(os.path.join(self.app_dir, "..", "..", "..", "steamcmd.exe")),
+                os.path.join(self.app_dir, "steamcmd.exe"),
                 os.path.join(self.app_dir, "steamcmd", "steamcmd.exe"),
                 os.path.join("C:\\", "SteamCMD", "steamcmd.exe"),
                 shutil.which("steamcmd.exe") or "",
@@ -743,19 +744,26 @@ class ServerManager:
         allow_delete = "True" if s.get("allow_non_admins_delete", False) else "False"
         respawn_foliage = "True" if s.get("respawn_foliage", True) else "False"
         respawn_rocks = "True" if s.get("respawn_rocks", True) else "False"
+        raw_shutdown = float(s.get("shutdown_timer", 300))
+        # Icarus treats 0.0 as immediate shutdown; -1.0 disables idle shutdown
+        shutdown_val = -1.0 if raw_shutdown <= 0 else raw_shutdown
+        raw_save = (h.get("save_file") or "").strip()
+        has_save = bool(raw_save and raw_save not in ("Unknown Save", "(Create New World In-Game)"))
+        prospect_val = raw_save if has_save else ""
+        resume_val = "True" if has_save else "False"
 
         server_settings_content = (
             "[/Script/Icarus.DedicatedServerSettings]\n"
             f"SessionName={s.get('session_name', name)}\n"
             f"MaxPlayers={int(s.get('max_players', 8))}\n"
-            "ResumeProspect=True\n"
-            f"LoadProspect={h['save_file']}\n"
+            f"ResumeProspect={resume_val}\n"
+            f"LoadProspect={prospect_val}\n"
             f"JoinPassword={s.get('join_password', '')}\n"
             f"AdminPassword={s.get('admin_password', 'admin123')}\n"
-            f"ShutdownIfNotJoinedFor={float(s.get('shutdown_timer', 300))}\n"
-            f"ShutdownIfEmptyFor={float(s.get('shutdown_timer', 300))}\n"
+            f"ShutdownIfNotJoinedFor={shutdown_val}\n"
+            f"ShutdownIfEmptyFor={shutdown_val}\n"
             "CreateProspect=\n"
-            f"LastProspectName={h['save_file']}\n"
+            f"LastProspectName={prospect_val}\n"
             f"AllowNonAdminsToLaunchProspects={allow_launch}\n"
             f"AllowNonAdminsToDeleteProspects={allow_delete}\n"
             f"FiberFoliageRespawn={respawn_foliage}\n"
@@ -951,7 +959,13 @@ class ServerManager:
             launch_cmd = self.wine_prefix + args
             env = os.environ.copy()
             if not IS_WINDOWS:
-                env.setdefault("WINEDEBUG", "-all")
+                # Hide Wine fixme spam while keeping real err: diagnostics visible on crash
+                env["WINEDEBUG"] = "fixme-all"
+                xdg_dir = env.setdefault("XDG_RUNTIME_DIR", f"/tmp/xdg-runtime-{os.getuid()}")
+                try:
+                    os.makedirs(xdg_dir, mode=0o700, exist_ok=True)
+                except OSError:
+                    pass
 
             # Capture stdout/stderr into per-instance launcher log so early Wine/OS crashes are always visible
             launcher_log_path = self.get_launcher_log_path(name)
@@ -1271,7 +1285,6 @@ class ServerManager:
             markers = (
                 "Server is now empty",
                 "Server accepting post-login",
-                "LogLoad: Took",
                 "GameSession started",
             )
             return any(m in tail for m in markers)
@@ -1421,6 +1434,8 @@ class ServerManager:
         Never touches or locks Server_Master files, safe to run while instances are online!
         """
         if not os.path.exists(self.steamcmd_path):
+            self.steamcmd_path = self._resolve_steamcmd_path()
+        if not os.path.exists(self.steamcmd_path):
             return None
         cmd = self._build_steamcmd_cmd(
             ["+login", "anonymous", "+app_info_update", "1", "+app_info_print", ICARUS_APP_ID, "+quit"]
@@ -1474,14 +1489,20 @@ class ServerManager:
         3. Auto-starts any instances configured with start_on_app_load=True.
         """
         time.sleep(1.5)
+        if not os.path.exists(self.steamcmd_path):
+            self.steamcmd_path = self._resolve_steamcmd_path()
         if self.app_settings.get("auto_update_on_startup", True) and os.path.exists(self.steamcmd_path):
-            status = self.check_for_updates_now()
-            if status.get("update_available"):
-                if not self.active_processes:
-                    self.update_master_files(force_stop_running=False)
-                else:
-                    self.update_status["waiting_for_empty"] = True
-                    self.update_status["message"] = "Update available — waiting for active servers to empty"
+            if not self.is_master_installed():
+                # Fresh install: go straight to downloading Server_Master without an extra check round-trip
+                self.update_master_files(force_stop_running=False)
+            else:
+                status = self.check_for_updates_now()
+                if status.get("update_available"):
+                    if not self.active_processes:
+                        self.update_master_files(force_stop_running=False)
+                    else:
+                        self.update_status["waiting_for_empty"] = True
+                        self.update_status["message"] = "Update available — waiting for active servers to empty"
 
         if not self.is_master_installed():
             return
@@ -1515,6 +1536,8 @@ class ServerManager:
           - force_stop_running=True: gracefully backs up & stops all running servers,
             updates Server_Master, re-syncs hardlinks, and restarts them.
         """
+        if not os.path.exists(self.steamcmd_path):
+            self.steamcmd_path = self._resolve_steamcmd_path()
         if not os.path.exists(self.steamcmd_path):
             return False, f"SteamCMD not found at: {self.steamcmd_path}"
 
@@ -1563,38 +1586,48 @@ class ServerManager:
                     )
 
                 cmd = self._build_steamcmd_cmd(["+@sSteamCmdForcePlatformType", "windows", "+runscript", script_path])
-                emit(f"[IDSM] Running: {' '.join(cmd)}")
-                process = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    bufsize=0,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+                rc = -1
+                for attempt in range(1, 3):
+                    if attempt > 1:
+                        emit(f"[IDSM] SteamCMD returned exit code {rc} on initial run; retrying once in 3s...")
+                        time.sleep(3)
+                    emit(f"[IDSM] Running: {' '.join(cmd)}")
+                    process = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        bufsize=0,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
 
-                current_line = b""
-                while True:
-                    char = process.stdout.read(1)
-                    if not char:
-                        if current_line:
-                            emit(current_line.decode("utf-8", errors="replace").strip())
+                    current_line = b""
+                    while True:
+                        char = process.stdout.read(1)
+                        if not char:
+                            if current_line:
+                                emit(current_line.decode("utf-8", errors="replace").strip())
+                            break
+                        if char in (b"\n", b"\r"):
+                            if current_line:
+                                emit(current_line.decode("utf-8", errors="replace").strip())
+                                current_line = b""
+                        else:
+                            current_line += char
+
+                    rc = process.wait()
+                    if rc == 0 and self.is_master_installed():
                         break
-                    if char in (b"\n", b"\r"):
-                        if current_line:
-                            emit(current_line.decode("utf-8", errors="replace").strip())
-                            current_line = b""
-                    else:
-                        current_line += char
 
-                rc = process.wait()
-                if rc != 0 and not self.is_master_installed():
-                    self.update_status["message"] = f"SteamCMD exited with code {rc}"
-                    return False, f"SteamCMD failed (exit code {rc})."
+                if not self.is_master_installed():
+                    self.update_status["message"] = f"SteamCMD finished (code {rc}), but server files are still missing"
+                    return False, f"SteamCMD did not finish installing Server_Master (exit code {rc}). Check SteamCMD output."
 
-                # Re-sync lightweight hardlinked binaries for every existing host
+                # Re-sync lightweight hardlinked binaries & links for every existing host
                 emit("[IDSM] Re-syncing shared instance shells...")
                 for h_name in list(self.hosts.keys()):
                     self.ensure_shared_instance_shell(h_name)
+                    self.link_host_config(h_name)
+                    self.verify_live_link(h_name)
                     if self.hosts[h_name].get("status") == "Updating...":
                         self.hosts[h_name]["status"] = "Offline"
 
@@ -1675,7 +1708,9 @@ class ServerManager:
             return False, "Host not found."
 
         try:
-            prospect_name = h["save_file"]
+            prospect_name = (h.get("save_file") or "").strip()
+            if not prospect_name or prospect_name in ("Unknown Save", "(Create New World In-Game)"):
+                return False, "No prospect save assigned yet. Create a world in-game first, then select it in Config."
             steam_id = h.get("steam_id", "Dedicated Server Saves")
             source_file = self.get_save_file_path(prospect_name, steam_id)
 
@@ -1865,8 +1900,8 @@ class ServerManager:
             parent_folder = parent_parts[-1] if parent_parts else ""
 
             # Determine clean folder name:
-            # 1) Preserve existing timestamped backup subfolder name (e.g. backup_Santuary_2026-04-20_18-30-00)
-            # 2) Otherwise derive from filename (e.g. Santuary_2026-04-20_18-30-00.json -> imported_2026-04-20_18-30-00)
+            # 1) Preserve existing timestamped backup subfolder name (e.g. backup_MyWorld_2026-04-20_18-30-00)
+            # 2) Otherwise derive from filename (e.g. MyWorld_2026-04-20_18-30-00.json -> imported_2026-04-20_18-30-00)
             if parent_folder and parent_folder.lower() not in ("backups", save_file.lower(), "prospects"):
                 folder_name = re.sub(r'[<>:"/\\|?*]', "_", parent_folder).strip()
             else:
@@ -2021,8 +2056,12 @@ class ServerManager:
             next_port = (max(existing_ports) + 1) if existing_ports and max(existing_ports) >= 17778 else 17778
             next_query = (max(existing_queries) + 1) if existing_queries and max(existing_queries) >= 27016 else 27016
 
+            clean_save = (save_file_name or "").strip()
+            if clean_save in ("(Create New World In-Game)", "(No .json saves found)"):
+                clean_save = ""
+
             self.hosts[clean_name] = {
-                "save_file": save_file_name,
+                "save_file": clean_save,
                 "steam_id": steam_id,
                 "start_on_app_load": False,
                 "settings": {
@@ -2061,12 +2100,26 @@ class ServerManager:
                 self.link_host_config(clean_name)
                 self.verify_live_link(clean_name)
 
+            if not clean_save:
+                return True, "Host created (start the server and create your new world in-game)."
+
             ok_bak, msg_bak = self.create_backup(clean_name)
             if ok_bak:
                 return True, "Success"
             return True, f"Host created, note: {msg_bak}"
         except Exception as e:
             return False, str(e)
+
+    def set_host_save_file(self, name: str, save_file_name: str) -> Tuple[bool, str]:
+        if name not in self.hosts:
+            return False, "Host not found."
+        clean_save = (save_file_name or "").strip()
+        if clean_save in ("(Create New World In-Game)", "(No .json saves found)"):
+            clean_save = ""
+        self.hosts[name]["save_file"] = clean_save
+        self.write_host_specific_configs(name)
+        self.save_configs()
+        return True, "Prospect save updated."
 
     def update_host_settings(self, name: str, new_settings: dict) -> Tuple[bool, str]:
         if name not in self.hosts:

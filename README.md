@@ -35,7 +35,7 @@ An easy-to-use dedicated server manager for Icarus. Run it as a standalone app o
 ### What You Need First
 1. Download [SteamCMD for Windows](https://developer.valvesoftware.com/wiki/SteamCMD) and unzip it into `C:\SteamCMD\`.
 2. Double-click `C:\SteamCMD\steamcmd.exe` once so it finishes its first-time setup, then type `quit` and press Enter.
-3. Make sure you have at least one Icarus world (Prospect) created in-game, or an existing `.json` save file ready to upload.
+3. Optional: have an existing `.json` world save ready to upload, or create a brand-new world directly in-game after starting your server.
 
 ### Installing & Running
 1. Download `IDSM.exe` from the Releases page.
@@ -54,8 +54,8 @@ Place the new `IDSM.exe` in your existing folder, open it, and go to `Settings -
 Requires Python 3.10 or newer:
 
 ```powershell
-git clone https://github.com/yourusername/icarus-ds-manager.git
-cd icarus-ds-manager
+git clone https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0.git
+cd Icarus-Dedicated-Server-Manager-v2.0
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -78,19 +78,32 @@ python compile.py
 
 ## Unraid & Docker Setup
 
-The Docker container runs everything for you automatically (Wine, SteamCMD, the web dashboard, and optional Tailscale). All of your settings, worlds, and backups are saved safely in your Unraid `appdata` folder.
+The Docker container runs everything for you automatically (64-bit Wine, SteamCMD, the web dashboard, and optional Tailscale). All of your settings, worlds, and backups are saved safely in your host folders.
 
-### Option 1: Unraid Docker Template (Easiest)
-1. Copy `unraid-template.xml` to `/boot/config/plugins/dockerMan/templates-user/my-IcarusDS-Manager.xml` on your Unraid server.
-2. Open Unraid and go to `Docker -> Add Container`.
-3. Select `IcarusDS-Manager` from the Template dropdown.
-4. Check the settings:
-   - If port `8080` is already used by another container on Unraid, change the Web UI port to an unused port like `8090`.
-   - If you want remote access via Tailscale, paste your Tailscale Auth Key (optional).
-5. Click `Apply`. Once started, click the container icon and choose `WebUI`.
-
-### Option 2: Docker Run Command
+### Quick Linux / Unraid Prerequisite
+Large Icarus worlds running under Wine need a higher Linux memory map limit than Unraid's default (`65530`). Run this once in your Unraid / Linux terminal (and optionally add it to your Unraid `/boot/config/go` file or User Scripts so it stays set after reboots):
 ```bash
+sysctl -w vm.max_map_count=262144
+```
+
+### Option 1: Docker Compose (Easiest)
+*(Requires Docker Compose — on Unraid, install the "Docker Compose Manager" plugin from Community Apps, or use Option 2 below.)*
+
+Clone the repository, optionally edit `docker-compose.yml` if you want to change port `8080` or add a Tailscale key, and run:
+```bash
+git clone https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0.git
+cd Icarus-Dedicated-Server-Manager-v2.0
+docker compose up -d
+```
+Docker Compose builds the image locally and starts the container automatically. Open `http://<Your-Server-IP>:8080` in your browser. On first boot, IDSM automatically downloads the ~10.5 GB Icarus server files via SteamCMD (watch progress on the `Updates & SteamCMD` tab).
+
+### Option 2: Unraid CLI (Build + Run)
+Clone the repo into your Unraid `appdata` folder, build the image, and start the container:
+```bash
+git clone https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0.git /mnt/user/appdata/icarus-manager/src
+cd /mnt/user/appdata/icarus-manager/src
+docker build -t idsm:latest .
+
 docker run -d \
   --name IcarusDS-Manager \
   --restart unless-stopped \
@@ -104,21 +117,22 @@ docker run -d \
   -e PUID=99 \
   -e PGID=100 \
   -e TZ=UTC \
-  yourusername/icarus-ds-manager:latest
+  idsm:latest
 ```
-If port `8080` is already in use on your server, change `-p 8080:8080/tcp` to `-p 8090:8080/tcp`.
+If port `8080` is already in use on your Unraid server, change `-p 8080:8080/tcp` to `-p 8090:8080/tcp`.
 
-### Option 3: Docker Compose
-Edit `docker-compose.yml` if you want to change the Web UI port or add a Tailscale key, then run:
-```bash
-docker compose up -d
-```
+### Option 3: Unraid Docker Template
+1. Build the local `idsm:latest` image once using the first three lines of Option 2 above.
+2. Copy `unraid-template.xml` to `/boot/config/plugins/dockerMan/templates-user/my-IcarusDS-Manager.xml` on your Unraid server.
+3. Open Unraid and go to `Docker -> Add Container`, then select `IcarusDS-Manager` from the Template dropdown.
+4. If port `8080` is already used on Unraid, change the Web UI port to an unused port like `8090`, and optionally paste a Tailscale / Headscale Auth Key.
+5. Click `Apply`. Once started, click the container icon and choose `WebUI`.
 
 ### Folder & Port Overview
 
 | Folder | What It Stores |
 | :--- | :--- |
-| `/config` | Server settings, backups, Wine setup, and Tailscale login state. |
+| `/config` | Server settings, backups, and Tailscale login state. |
 | `/server` | One shared copy of the Icarus server files (~10.5 GB) plus lightweight server folders. |
 | `/saves` | Your Icarus `.json` world saves (you can also upload and download them in the browser). |
 
@@ -129,7 +143,7 @@ docker compose up -d
 | `27016-27025` | UDP | Query ports for up to 10 servers automatically. |
 
 <details>
-<summary>Advanced: Environment Variables, Local Image Build & Linux Memory Tip</summary>
+<summary>Advanced: Environment Variables & Updating the Container</summary>
 
 #### Environment Variables
 
@@ -148,17 +162,13 @@ docker compose up -d
 | `TAILSCALE_ADVERTISE_ROUTES` | *(empty)* | Optional local subnet to share over Tailscale. |
 | `TAILSCALE_STATE_DIR` | `/config/tailscale` | Keeps your Tailscale login saved across container restarts. |
 
-#### Building the Docker Image Locally on Unraid
-Copy `Dockerfile`, `.dockerignore`, `requirements.txt`, `start.sh`, `manager_engine.py`, and `app.py` to a folder on Unraid, then run:
+#### Updating IDSM on Docker / Unraid
+If you installed with Docker Compose:
 ```bash
-docker build -t idsm:latest .
+git pull
+docker compose up -d --build
 ```
-
-#### Linux / Unraid Memory Tip
-Large Icarus worlds running under Wine may occasionally need a higher memory map limit on Linux. If a server crashes while loading a large world, run this on your Unraid host:
-```bash
-sysctl -w vm.max_map_count=262144
-```
+If you built locally with `docker build`, pull the latest code, rebuild with `docker build -t idsm:latest .`, and recreate the container (your `/config`, `/server`, and `/saves` volumes are kept intact).
 
 </details>
 
@@ -190,7 +200,7 @@ Tailscale lets you and your friends access the dashboard and join your servers f
 ### Creating Your First Server
 1. Click `+ New Instance` in the top-right corner.
 2. Give your server a name.
-3. Pick an existing world save from the dropdown — or drag and drop a `.json` save file right inside the popup to upload it on the spot.
+3. Pick an existing world save from the dropdown, drag and drop a `.json` save file right inside the popup to upload it, or leave it on `(Create New World In-Game)` to start fresh and create your world from inside Icarus.
 4. Click `Create Instance`. Ports are assigned automatically.
 5. Click the new server card to adjust passwords, player limit, tick rate, respawn settings, or Discord webhooks under `Config`, then click `Start`.
 

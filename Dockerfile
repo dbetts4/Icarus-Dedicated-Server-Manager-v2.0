@@ -60,10 +60,26 @@ RUN dpkg --add-architecture i386 && \
     && curl -fsSL https://tailscale.com/install.sh | sh \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Pre-build and verify a clean 64-bit Wine prefix template inside the image
-RUN DISPLAY= WINEARCH=win64 WINEPREFIX=/opt/wineprefix-template WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
-    sh -c 'wineboot --init && wineserver -w' && \
-    test -f /opt/wineprefix-template/drive_c/windows/system32/kernel32.dll
+# Create default Unraid user (99:100), pre-bootstrap SteamCMD, and pre-build a clean 64-bit Wine prefix template
+# AS UID 99:100 (so drive_c/users/idsm/AppData/{Local,LocalLow,Roaming} and kernel32.dll exist), verify execution, and clean /tmp
+RUN set -e && \
+    (getent group 100 >/dev/null || groupadd -g 100 users) && \
+    (getent passwd 99 >/dev/null || useradd -u 99 -g 100 -M -d /config -s /bin/bash idsm) && \
+    mkdir -p /opt/wineprefix-template /tmp/build-xdg /tmp/steam-build && \
+    chmod 700 /tmp/build-xdg && \
+    chown -R 99:100 /opt/wineprefix-template /tmp/build-xdg /tmp/steam-build /opt/steamcmd && \
+    (HOME=/tmp/steam-build gosu 99:100 /opt/steamcmd/steamcmd.sh +quit || true) && \
+    test -f /opt/steamcmd/linux32/steamcmd && \
+    DISPLAY= HOME=/tmp XDG_RUNTIME_DIR=/tmp/build-xdg WINEARCH=win64 WINEPREFIX=/opt/wineprefix-template \
+    WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+    gosu 99:100 sh -c 'wineboot --init && wineserver -w' && \
+    test -f /opt/wineprefix-template/drive_c/windows/system32/kernel32.dll && \
+    test -d /opt/wineprefix-template/drive_c/users/idsm/AppData/LocalLow && \
+    DISPLAY= HOME=/tmp XDG_RUNTIME_DIR=/tmp/build-xdg WINEARCH=win64 WINEPREFIX=/opt/wineprefix-template \
+    WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+    gosu 99:100 sh -c 'wine cmd /c "echo WINE_UID99_OK" && wineserver -w' > /tmp/wine_check.out && \
+    grep -q "WINE_UID99_OK" /tmp/wine_check.out && \
+    rm -rf /tmp/build-xdg /tmp/steam-build /tmp/wine_check.out /tmp/wine-* /tmp/.wine-*
 
 # 2. Install Python dependencies into an isolated venv (avoids Debian PEP 668 conflicts)
 WORKDIR /app

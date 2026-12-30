@@ -19,5 +19,8 @@ Dedicated_Server_Saves/
 config/
 saves/
 server/
+docker_data/
 host_configs.json
 app_configs.json
+update_script.txt
+silent_*.txt

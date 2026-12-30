@@ -14,10 +14,14 @@ export WINEPREFIX="${WINEPREFIX:-/tmp/wineprefix}"
 export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 export DISPLAY="${DISPLAY:-:99}"
+export XDG_RUNTIME_DIR="/tmp/xdg-runtime-${PUID}"
 
-# 1. Ensure persistent volume directories exist
-mkdir -p /config /server /saves "$TS_STATE_DIR" /var/run/tailscale
+# 1. Ensure persistent volume directories and clean Wine runtime directory exist
+chmod 1777 /tmp 2>/dev/null || true
+rm -rf /tmp/wine-* /tmp/.wine-*
+mkdir -p /config /server /saves "$TS_STATE_DIR" /var/run/tailscale "$XDG_RUNTIME_DIR"
 chmod 755 /var/run/tailscale
+chmod 700 "$XDG_RUNTIME_DIR"
 
 # 2. Start virtual X display for headless Wine stability
 if ! pgrep -x Xvfb >/dev/null 2>&1; then
@@ -45,7 +49,7 @@ if [ -n "$TAILSCALE_AUTH_KEY" ] || [ -f "$TS_STATE_DIR/tailscaled.state" ]; then
         sleep 0.5
     done
 
-    UP_ARGS=(--hostname="${TAILSCALE_HOSTNAME:-icarus-manager}")
+    UP_ARGS=(--reset --hostname="${TAILSCALE_HOSTNAME:-icarus-manager}")
     if [ -n "$TAILSCALE_LOGIN_SERVER" ]; then
         UP_ARGS+=(--login-server="$TAILSCALE_LOGIN_SERVER")
     fi
@@ -63,27 +67,27 @@ if [ -n "$TAILSCALE_AUTH_KEY" ] || [ -f "$TS_STATE_DIR/tailscaled.state" ]; then
     fi
 
     echo "[*] Bringing up Tailscale interface..."
-    if tailscale up "${UP_ARGS[@]}"; then
+    if timeout 25 tailscale up --timeout=20s "${UP_ARGS[@]}"; then
         TS_IP=$(tailscale ip -4 2>/dev/null || true)
         echo "[+] Tailscale connected! Tailnet IP: ${TS_IP:-pending}"
     else
-        echo "[!] Tailscale up returned non-zero; continuing IDSM startup."
+        echo "[!] Tailscale up timed out or returned non-zero; continuing IDSM startup."
     fi
 fi
 
-# 4. Configure user/group mapping for Unraid (PUID/PGID) without breaking root-owned Tailscale state
+# 4. Configure user/group mapping for Unraid / Linux (PUID/PGID) without breaking root-owned Tailscale state
 if [ "$PUID" != "0" ]; then
     if ! getent group "$PGID" >/dev/null 2>&1; then
-        groupadd -g "$PGID" idsm 2>/dev/null || true
+        groupadd -g "$PGID" "idsm_${PGID}" 2>/dev/null || true
     fi
     if ! getent passwd "$PUID" >/dev/null 2>&1; then
-        useradd -u "$PUID" -g "$PGID" -M -d /config -s /bin/bash idsm 2>/dev/null || true
+        useradd -u "$PUID" -g "$PGID" -M -d /config -s /bin/bash "idsm_${PUID}" 2>/dev/null || true
     fi
     chown "$PUID:$PGID" /config /server /saves 2>/dev/null || true
     chown "$PUID:$PGID" /config/app_configs.json /config/host_configs.json 2>/dev/null || true
     chown -R "$PUID:$PGID" /opt/steamcmd 2>/dev/null || true
     # Only chown data subdirs if top-level owner differs (fast on 10.5 GB Unraid shares!)
-    for d in /config/Backups /config/Host_Configs /server/Server_Master /server/Server_Instances /saves; do
+    for d in /config/Backups /config/Host_Configs /config/Steam /server/Server_Master /server/Server_Instances /saves; do
         if [ -d "$d" ] && [ "$(stat -c %u "$d" 2>/dev/null)" != "$PUID" ]; then
             chown -R "$PUID:$PGID" "$d" 2>/dev/null || true
         fi
@@ -110,7 +114,20 @@ if [ ! -f "$WINEPREFIX/drive_c/windows/system32/kernel32.dll" ]; then
     fi
 fi
 if [ "$PUID" != "0" ]; then
-    chown -R "$PUID:$PGID" "$WINEPREFIX" 2>/dev/null || true
+    chown -R "$PUID:$PGID" "$WINEPREFIX" "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    RUN_USER=$(id -un "$PUID" 2>/dev/null || echo "idsm")
+    if [ ! -d "$WINEPREFIX/drive_c/users/$RUN_USER/AppData/LocalLow" ]; then
+        echo "[*] Updating Wine user profile for $RUN_USER (UID $PUID)..."
+        DISPLAY= timeout 30 gosu "$PUID:$PGID" sh -c 'wineboot -u && wineserver -w' 2>&1 || true
+    fi
+    DISPLAY= timeout 15 gosu "$PUID:$PGID" sh -c 'wine cmd /c "echo [+] Wine 64-bit runtime verified (UID '"$PUID"')" && wineserver -w' 2>&1 || echo "[!] Warning: Wine self-test did not complete cleanly"
+else
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    if [ ! -d "$WINEPREFIX/drive_c/users/root/AppData/LocalLow" ]; then
+        DISPLAY= timeout 30 sh -c 'wineboot -u && wineserver -w' 2>&1 || true
+    fi
+    DISPLAY= timeout 15 sh -c 'wine cmd /c "echo [+] Wine 64-bit runtime verified (UID 0)" && wineserver -w' 2>&1 || echo "[!] Warning: Wine self-test did not complete cleanly"
 fi
 
 # 6. Launch unified NiceGUI IDSM dashboard (exec preserves SIGTERM for graceful server shutdown)

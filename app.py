@@ -442,6 +442,8 @@ def main_page(request: Request):
         "update_status_lbl": None,
         "js_active_flag": None,
         "exit_dialog_open": False,
+        "last_master_installed": manager.is_master_installed(),
+        "last_is_updating": bool(manager.update_status.get("is_updating")),
     }
 
     def open_exit_dialog() -> None:
@@ -644,20 +646,22 @@ def main_page(request: Request):
                         name_input = ui.input("Instance Name", placeholder="e.g. Olympus-Main").classes("w-full").props("outlined dense")
                         sid_select = ui.select(options=steam_users, value=initial_sid, label="Save Source").classes("w-full").props("outlined dense")
 
+                        NEW_WORLD_OPT = "(Create New World In-Game)"
                         saves = manager.get_available_saves(initial_sid)
+                        save_options = saves + [NEW_WORLD_OPT]
                         save_select = ui.select(
-                            options=saves if saves else ["(No .json saves found)"],
-                            value=saves[0] if saves else "(No .json saves found)",
+                            options=save_options,
+                            value=saves[0] if saves else NEW_WORLD_OPT,
                             label="Prospect Save (.json)",
                         ).classes("w-full").props("outlined dense")
 
                         def _refresh_save_dropdown(select_name: Optional[str] = None):
                             new_saves = manager.get_available_saves(sid_select.value)
-                            save_select.options = new_saves if new_saves else ["(No .json saves found)"]
+                            save_select.options = new_saves + [NEW_WORLD_OPT]
                             if select_name and select_name in new_saves:
                                 save_select.value = select_name
                             else:
-                                save_select.value = new_saves[0] if new_saves else "(No .json saves found)"
+                                save_select.value = new_saves[0] if new_saves else NEW_WORLD_OPT
                             save_select.update()
 
                         sid_select.on_value_change(lambda _: _refresh_save_dropdown())
@@ -677,7 +681,7 @@ def main_page(request: Request):
                                 ui.notify(f"Save upload failed: {ex}", type="negative")
 
                         ui.upload(
-                            label="Need to upload a world save? Drop .json file(s) here",
+                            label="Have an existing world save? Drop .json file(s) here (optional)",
                             auto_upload=True,
                             multiple=True,
                             on_upload=_upload_new_inst_save,
@@ -685,16 +689,16 @@ def main_page(request: Request):
 
                         def _create():
                             inst_name = (name_input.value or "").strip()
-                            chosen_save = save_select.value
+                            chosen_save = "" if save_select.value == NEW_WORLD_OPT else (save_select.value or "")
                             if not inst_name:
                                 ui.notify("Please enter an instance name.", type="warning")
                                 return
-                            if not chosen_save or chosen_save.startswith("(No .json"):
-                                ui.notify("Upload or select a prospect .json save first.", type="warning")
-                                return
                             ok, msg = manager.create_host_slot(inst_name, chosen_save, sid_select.value)
                             if ok:
-                                ui.notify(f"Instance '{inst_name}' created.", type="positive")
+                                ui.notify(
+                                    f"Instance '{inst_name}' created." if chosen_save else f"Instance '{inst_name}' created — start it and create your new world in-game!",
+                                    type="positive",
+                                )
                                 dlg.close()
                                 if state["view"] != "instances":
                                     set_view("instances")
@@ -744,7 +748,7 @@ def main_page(request: Request):
                                 ui.notify(f"Save upload failed: {ex}", type="negative")
 
                         ui.upload(
-                            label="Drop world save .json file(s) here (e.g. Santuary.json)",
+                            label="Drop world save .json file(s) here (e.g. MyWorld.json)",
                             auto_upload=True,
                             multiple=True,
                             on_upload=_handle_import_save_upload,
@@ -935,7 +939,7 @@ def main_page(request: Request):
                         with ui.row().classes("items-center gap-2"):
                             ui.label(name).classes("text-lg font-bold leading-tight")
                             st_badge = ui.label(status_text).classes(f"text-xs font-semibold px-2 py-0.5 rounded-full {badge_cls}")
-                        ui.label(f"World: {d.get('save_file')} · Instance Data: {manager.get_instance_disk_usage_mb(name)} MB").classes("text-xs idsm-muted")
+                        ui.label(f"World: {d.get('save_file') or 'New World (In-Game)'} · Instance Data: {manager.get_instance_disk_usage_mb(name)} MB").classes("text-xs idsm-muted")
 
                     with ui.row().classes("items-center gap-1.5"):
                         if is_running:
@@ -1034,6 +1038,18 @@ def main_page(request: Request):
                             with ui.expansion("Network & Access", icon="lan", value=True).classes("idsm-surface-muted rounded-xl w-full"):
                                 with ui.column().classes("w-full gap-2.5 p-2"):
                                     i_sn = ui.input("Session Name", value=s.get("session_name", name)).classes("w-full").props("outlined dense")
+                                    cfg_new_world = "(Create New World In-Game)"
+                                    avail_saves = manager.get_available_saves(d.get("steam_id", "Dedicated Server Saves"))
+                                    cur_save = (d.get("save_file") or "").strip()
+                                    save_opts = list(avail_saves)
+                                    if cur_save and cur_save not in save_opts:
+                                        save_opts.insert(0, cur_save)
+                                    save_opts.append(cfg_new_world)
+                                    i_save = ui.select(
+                                        options=save_opts,
+                                        value=cur_save if cur_save else cfg_new_world,
+                                        label="Prospect Save (.json)",
+                                    ).classes("w-full").props("outlined dense")
                                     with ui.row().classes("w-full gap-2"):
                                         i_jp = ui.input("Join Password", value=s.get("join_password", ""), password=True, password_toggle_button=True).classes("flex-1").props("outlined dense")
                                         i_ap = ui.input("Admin Password", value=s.get("admin_password", "admin123"), password=True, password_toggle_button=True).classes("flex-1").props("outlined dense")
@@ -1103,6 +1119,8 @@ def main_page(request: Request):
                                         "custom_args": i_cargs.value.strip(),
                                         "discord_webhook": i_disc.value.strip(),
                                     }
+                                    chosen_save = "" if i_save.value == cfg_new_world else (i_save.value or "")
+                                    manager.set_host_save_file(name, chosen_save)
                                     ok, msg = manager.update_host_settings(name, new_cfg)
                                     ui.notify(msg, type="positive" if ok else "negative")
                                     instances_grid.refresh()
@@ -1115,30 +1133,35 @@ def main_page(request: Request):
                     # --- TAB 3: BACKUPS & RESTORE ---
                     with ui.tab_panel(t_bak).classes("p-0"):
                         with ui.column().classes("w-full gap-3"):
-                            save_file = d["save_file"]
+                            save_file = (d.get("save_file") or "").strip()
 
-                            with ui.row().classes("w-full items-center gap-2 no-wrap"):
-                                note_input = ui.input(placeholder="Optional note for new backup...").classes("flex-1 min-w-0").props("outlined dense clearable")
-                                ui.button(
-                                    "Backup Now",
-                                    icon="backup",
-                                    on_click=lambda n=name: backup_instance_now(n, note_input.value or ""),
-                                ).classes("bg-[#006FFF] text-white shrink-0").props("unelevated dense no-caps")
-                                if IS_WINDOWS:
+                            if not save_file:
+                                with ui.row().classes("w-full items-center gap-2 p-3 rounded-lg bg-[#006FFF]/10 text-[#006FFF] text-xs"):
+                                    ui.icon("info", size="18px")
+                                    ui.label("No prospect save is linked yet. Start this server and create your world in-game (or upload a .json save), then select it under Config -> Prospect Save to enable backups.")
+                            else:
+                                with ui.row().classes("w-full items-center gap-2 no-wrap"):
+                                    note_input = ui.input(placeholder="Optional note for new backup...").classes("flex-1 min-w-0").props("outlined dense clearable")
                                     ui.button(
-                                        icon="folder_open",
-                                        on_click=lambda sf=save_file: manager.open_folder_native(os.path.join(manager.backup_dir, sf)),
-                                    ).props("outline dense").tooltip("Open Backups Folder")
+                                        "Backup Now",
+                                        icon="backup",
+                                        on_click=lambda n=name: backup_instance_now(n, note_input.value or ""),
+                                    ).classes("bg-[#006FFF] text-white shrink-0").props("unelevated dense no-caps")
+                                    if IS_WINDOWS:
+                                        ui.button(
+                                            icon="folder_open",
+                                            on_click=lambda sf=save_file: manager.open_folder_native(os.path.join(manager.backup_dir, sf)),
+                                        ).props("outline dense").tooltip("Open Backups Folder")
 
                             if d.get("restore_info", {}).get("is_restore"):
                                 with ui.row().classes("w-full items-center gap-2 p-3 rounded-lg bg-purple-500/15 text-purple-400 text-xs"):
                                     ui.icon("restore", size="18px")
                                     ui.label("A restore point is currently staged! Start and then stop this instance to confirm Overwrite, Save As, or Discard.")
 
-                            timestamps = manager.get_backup_timestamps(save_file)
-                            if not timestamps:
+                            timestamps = manager.get_backup_timestamps(save_file) if save_file else []
+                            if save_file and not timestamps:
                                 ui.label("No restore points yet. Backups are created automatically on launch, stop, and player disconnect.").classes("text-xs idsm-muted py-4")
-                            else:
+                            elif timestamps:
                                 ui.label(f"Restore Points ({len(timestamps)})").classes("text-xs font-bold uppercase tracking-wider idsm-muted")
 
                                 def _open_edit_note_dialog(sf: str, ts_key: str, current_note: str):
@@ -1199,129 +1222,130 @@ def main_page(request: Request):
                                                 ui.button(icon="delete", on_click=_del_bak).props("flat round dense size=sm color=negative").tooltip("Delete Backup")
 
                     # --- TAB 4: MANAGE / DANGER ZONE ---
-                    with ui.tab_panel(t_dng).classes("p-0 gap-4 flex flex-col"):
-                        with ui.card().classes("idsm-surface-muted p-4 rounded-xl shadow-none w-full"):
-                            ui.label("Instance Storage & Transfer").classes("text-sm font-bold")
-                            ui.label(
-                                f"This instance shares core game files with the master server to save disk space. "
-                                f"Instance-only files (logs & cache): {manager.get_instance_disk_usage_mb(name)} MB."
-                            ).classes("text-xs idsm-muted mt-1")
-                            with ui.row().classes("items-center gap-2 mt-3 flex-wrap"):
-                                ui.button(
-                                    "Export Config (.json)",
-                                    icon="download",
-                                    on_click=lambda n=name: ui.download(
-                                        manager.export_host_configs_bytes(n),
-                                        filename=f"{n}_config.json",
-                                    ),
-                                ).props("outline dense no-caps")
-                                if IS_WINDOWS:
+                    with ui.tab_panel(t_dng).classes("p-0"):
+                        with ui.column().classes("w-full gap-4"):
+                            with ui.card().classes("idsm-surface-muted p-4 rounded-xl shadow-none w-full"):
+                                ui.label("Instance Storage & Transfer").classes("text-sm font-bold")
+                                ui.label(
+                                    f"This instance shares core game files with the master server to save disk space. "
+                                    f"Instance-only files (logs & cache): {manager.get_instance_disk_usage_mb(name)} MB."
+                                ).classes("text-xs idsm-muted mt-1")
+                                with ui.row().classes("items-center gap-2 mt-3 flex-wrap"):
                                     ui.button(
-                                        "Open Instance Folder",
-                                        icon="folder_open",
-                                        on_click=lambda n=name: manager.open_folder_native(os.path.join(manager.instances_dir, n)),
+                                        "Export Config (.json)",
+                                        icon="download",
+                                        on_click=lambda n=name: ui.download(
+                                            manager.export_host_configs_bytes(n),
+                                            filename=f"{n}_config.json",
+                                        ),
                                     ).props("outline dense no-caps")
+                                    if IS_WINDOWS:
+                                        ui.button(
+                                            "Open Instance Folder",
+                                            icon="folder_open",
+                                            on_click=lambda n=name: manager.open_folder_native(os.path.join(manager.instances_dir, n)),
+                                        ).props("outline dense no-caps")
 
-                        # Import Multiple Backups (Folder picker + Multi-file / Zip dropzone)
-                        with ui.card().classes("idsm-surface-muted p-4 rounded-xl shadow-none w-full"):
-                            ui.label("Import Backups").classes("text-sm font-bold")
-                            ui.label(
-                                f"Import restore points for '{d['save_file']}' — select an entire Backups folder "
-                                "(preserves timestamps & notes), drop a .zip archive, or upload multiple .json / .json.backup files."
-                            ).classes("text-xs idsm-muted mt-1")
+                            # Import Multiple Backups (Folder picker + Multi-file / Zip dropzone)
+                            with ui.card().classes("idsm-surface-muted p-4 rounded-xl shadow-none w-full"):
+                                ui.label("Import Backups").classes("text-sm font-bold")
+                                ui.label(
+                                    f"Import restore points for '{d.get('save_file') or 'this instance'}' — select an entire Backups folder "
+                                    "(preserves timestamps & notes), drop a .zip archive, or upload multiple .json / .json.backup files."
+                                ).classes("text-xs idsm-muted mt-1")
 
-                            async def _pick_backup_folder(target_host: str = name):
-                                encoded_host = urllib.parse.quote(target_host, safe="")
-                                js = f"""
-                                return await new Promise((resolve) => {{
-                                    const inp = document.createElement('input');
-                                    inp.type = 'file';
-                                    inp.webkitdirectory = true;
-                                    inp.multiple = true;
-                                    inp.onchange = async () => {{
-                                        if (!inp.files || inp.files.length === 0) {{
-                                            resolve({{cancelled: true}});
-                                            return;
-                                        }}
-                                        const fd = new FormData();
-                                        for (const f of inp.files) {{
-                                            fd.append('files', f, f.name);
-                                            fd.append('paths', f.webkitRelativePath || f.name);
-                                        }}
-                                        try {{
-                                            const resp = await fetch('/api/import-backups/{encoded_host}', {{
-                                                method: 'POST',
-                                                headers: {{ 'X-IDSM-Token': {json.dumps(client_upload_token)} }},
-                                                body: fd
-                                            }});
-                                            const data = await resp.json();
-                                            resolve(data);
-                                        }} catch (err) {{
-                                            resolve({{ok: false, message: String(err)}});
-                                        }}
-                                    }};
-                                    inp.click();
-                                }});
-                                """
-                                try:
-                                    res = await ui.run_javascript(js, timeout=120.0)
-                                    if isinstance(res, dict) and not res.get("cancelled"):
-                                        ui.notify(res.get("message", "Import finished."), type="positive" if res.get("ok") else "negative", multi_line=True)
-                                        if res.get("ok"):
+                                async def _pick_backup_folder(target_host: str = name):
+                                    encoded_host = urllib.parse.quote(target_host, safe="")
+                                    js = f"""
+                                    return await new Promise((resolve) => {{
+                                        const inp = document.createElement('input');
+                                        inp.type = 'file';
+                                        inp.webkitdirectory = true;
+                                        inp.multiple = true;
+                                        inp.onchange = async () => {{
+                                            if (!inp.files || inp.files.length === 0) {{
+                                                resolve({{cancelled: true}});
+                                                return;
+                                            }}
+                                            const fd = new FormData();
+                                            for (const f of inp.files) {{
+                                                fd.append('files', f, f.name);
+                                                fd.append('paths', f.webkitRelativePath || f.name);
+                                            }}
+                                            try {{
+                                                const resp = await fetch('/api/import-backups/{encoded_host}', {{
+                                                    method: 'POST',
+                                                    headers: {{ 'X-IDSM-Token': {json.dumps(client_upload_token)} }},
+                                                    body: fd
+                                                }});
+                                                const data = await resp.json();
+                                                resolve(data);
+                                            }} catch (err) {{
+                                                resolve({{ok: false, message: String(err)}});
+                                            }}
+                                        }};
+                                        inp.click();
+                                    }});
+                                    """
+                                    try:
+                                        res = await ui.run_javascript(js, timeout=120.0)
+                                        if isinstance(res, dict) and not res.get("cancelled"):
+                                            ui.notify(res.get("message", "Import finished."), type="positive" if res.get("ok") else "negative", multi_line=True)
+                                            if res.get("ok"):
+                                                detail_drawer_content.refresh()
+                                    except Exception as ex:
+                                        ui.notify(f"Folder import error: {ex}", type="negative")
+
+                                async def _handle_multi_backup_upload(e, target_host: str = name):
+                                    try:
+                                        if hasattr(e, "file"):
+                                            fname, raw = e.file.name, await e.file.read()
+                                        else:
+                                            fname, raw = e.name, e.content.read()
+                                        ok_b, msg_b, _ = manager.import_backups_for_host(target_host, [(fname, raw)])
+                                        ui.notify(msg_b, type="positive" if ok_b else "negative")
+                                        if ok_b:
                                             detail_drawer_content.refresh()
-                                except Exception as ex:
-                                    ui.notify(f"Folder import error: {ex}", type="negative")
+                                    except Exception as ex:
+                                        ui.notify(f"Backup import failed: {ex}", type="negative")
 
-                            async def _handle_multi_backup_upload(e, target_host: str = name):
-                                try:
-                                    if hasattr(e, "file"):
-                                        fname, raw = e.file.name, await e.file.read()
-                                    else:
-                                        fname, raw = e.name, e.content.read()
-                                    ok_b, msg_b, _ = manager.import_backups_for_host(target_host, [(fname, raw)])
-                                    ui.notify(msg_b, type="positive" if ok_b else "negative")
-                                    if ok_b:
-                                        detail_drawer_content.refresh()
-                                except Exception as ex:
-                                    ui.notify(f"Backup import failed: {ex}", type="negative")
+                                with ui.row().classes("items-center gap-2 mt-3"):
+                                    ui.button(
+                                        "Select Backup Folder",
+                                        icon="drive_folder_upload",
+                                        on_click=_pick_backup_folder,
+                                    ).classes("bg-[#006FFF] text-white").props("unelevated dense no-caps").set_enabled(bool((d.get("save_file") or "").strip()))
 
-                            with ui.row().classes("items-center gap-2 mt-3"):
-                                ui.button(
-                                    "Select Backup Folder",
-                                    icon="drive_folder_upload",
-                                    on_click=_pick_backup_folder,
-                                ).classes("bg-[#006FFF] text-white").props("unelevated dense no-caps")
+                                ui.upload(
+                                    label="Or drop multiple .json / .json.backup / .zip backup files here",
+                                    auto_upload=True,
+                                    multiple=True,
+                                    on_upload=_handle_multi_backup_upload,
+                                ).props("flat bordered").classes("w-full mt-2")
 
-                            ui.upload(
-                                label="Or drop multiple .json / .json.backup / .zip backup files here",
-                                auto_upload=True,
-                                multiple=True,
-                                on_upload=_handle_multi_backup_upload,
-                            ).props("flat bordered").classes("w-full mt-2")
+                            with ui.card().classes("border border-rose-500/40 bg-rose-500/5 p-4 rounded-xl shadow-none w-full"):
+                                ui.label("Delete Instance").classes("text-sm font-bold text-rose-500")
+                                ui.label(
+                                    "Removes this instance and its configuration files. "
+                                    "Your shared master server files, world saves, and backups will NOT be deleted."
+                                ).classes("text-xs idsm-muted mt-1")
 
-                        with ui.card().classes("border border-rose-500/40 bg-rose-500/5 p-4 rounded-xl shadow-none w-full"):
-                            ui.label("Delete Instance").classes("text-sm font-bold text-rose-500")
-                            ui.label(
-                                "Removes this instance and its configuration files. "
-                                "Your shared master server files, world saves, and backups will NOT be deleted."
-                            ).classes("text-xs idsm-muted mt-1")
+                                def _confirm_del(n=name):
+                                    with ui.dialog() as d_del, ui.card().classes("idsm-surface p-5 rounded-xl max-w-sm"):
+                                        ui.label(f"Delete '{n}'?").classes("text-base font-bold text-rose-500")
+                                        ui.label("Are you sure? Server_Master and your world saves will stay safe.").classes("text-xs idsm-muted mt-1")
+                                        with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                                            ui.button("Cancel", on_click=d_del.close).props("flat no-caps")
+                                            def _do_del():
+                                                manager.delete_host(n)
+                                                d_del.close()
+                                                close_inspector()
+                                                instances_grid.refresh()
+                                                ui.notify(f"Deleted instance '{n}'.", type="positive")
+                                            ui.button("Delete", color="negative", on_click=_do_del).props("unelevated no-caps")
+                                    d_del.open()
 
-                            def _confirm_del(n=name):
-                                with ui.dialog() as d_del, ui.card().classes("idsm-surface p-5 rounded-xl max-w-sm"):
-                                    ui.label(f"Delete '{n}'?").classes("text-base font-bold text-rose-500")
-                                    ui.label("Are you sure? Server_Master and your world saves will stay safe.").classes("text-xs idsm-muted mt-1")
-                                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                                        ui.button("Cancel", on_click=d_del.close).props("flat no-caps")
-                                        def _do_del():
-                                            manager.delete_host(n)
-                                            d_del.close()
-                                            close_inspector()
-                                            instances_grid.refresh()
-                                            ui.notify(f"Deleted instance '{n}'.", type="positive")
-                                        ui.button("Delete", color="negative", on_click=_do_del).props("unelevated no-caps")
-                                d_del.open()
-
-                            ui.button("Delete Instance", icon="delete", color="negative", on_click=_confirm_del).classes("mt-3").props("unelevated dense no-caps").set_enabled(not is_busy)
+                                ui.button("Delete Instance", icon="delete", color="negative", on_click=_confirm_del).classes("mt-3").props("unelevated dense no-caps").set_enabled(not is_busy)
 
         detail_drawer_content()
 
@@ -1352,13 +1376,27 @@ def main_page(request: Request):
             state["card_refs"].clear()
 
             if not manager.is_master_installed():
+                is_dl = bool(manager.update_status.get("is_updating"))
+                has_steamcmd = os.path.exists(manager.steamcmd_path)
                 with ui.card().classes("idsm-surface w-full p-5 rounded-xl flex flex-row items-center justify-between flex-wrap gap-3"):
                     with ui.row().classes("items-center gap-3"):
-                        ui.icon("cloud_download", size="28px").classes("text-[#006FFF]")
+                        ui.icon("cloud_download" if has_steamcmd else "warning_amber", size="28px").classes(
+                            "text-[#006FFF]" if has_steamcmd else "text-amber-500"
+                        )
                         with ui.column().classes("gap-0"):
-                            ui.label("Server_Master Files Required").classes("font-bold text-sm")
-                            ui.label("Download Icarus Dedicated Server once (~10.5 GB) — all instances will share it.").classes("text-xs idsm-muted")
-                    ui.button("Download via SteamCMD", icon="download", on_click=lambda: (set_view("updates"), trigger_master_update(False))).classes("bg-[#006FFF] text-white").props("unelevated no-caps")
+                            if is_dl:
+                                ui.label("Downloading Server_Master (~10.5 GB)...").classes("font-bold text-sm")
+                                ui.label("SteamCMD is installing Icarus Dedicated Server once — all instances will share it.").classes("text-xs idsm-muted")
+                            elif IS_WINDOWS and not has_steamcmd:
+                                ui.label("SteamCMD Required for First-Time Setup").classes("font-bold text-sm")
+                                ui.label(f"Extract SteamCMD for Windows to {os.path.dirname(manager.steamcmd_path)} (so steamcmd.exe exists), then click Download.").classes("text-xs idsm-muted")
+                            else:
+                                ui.label("Server_Master Files Required").classes("font-bold text-sm")
+                                ui.label("Download Icarus Dedicated Server once (~10.5 GB) — all instances will share it.").classes("text-xs idsm-muted")
+                    if is_dl:
+                        ui.button("View Progress", icon="terminal", on_click=lambda: set_view("updates")).classes("bg-[#006FFF] text-white").props("unelevated no-caps")
+                    else:
+                        ui.button("Download via SteamCMD", icon="download", on_click=lambda: (set_view("updates"), trigger_master_update(False))).classes("bg-[#006FFF] text-white").props("unelevated no-caps")
 
             if not manager.hosts:
                 with ui.card().classes("idsm-surface w-full py-16 px-6 rounded-2xl items-center text-center shadow-none"):
@@ -1391,7 +1429,7 @@ def main_page(request: Request):
                                         ui.label("Restored").classes("text-[10px] font-semibold px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-400")
                                 with ui.row().classes("items-center gap-1.5"):
                                     dot = ui.element("div").classes("w-2 h-2 rounded-full shrink-0").style(f"background: {dot_hex};")
-                                    st_lbl = ui.label(f"{status_text} · {d.get('save_file')}").classes("text-xs idsm-muted truncate")
+                                    st_lbl = ui.label(f"{status_text} · {d.get('save_file') or 'New World (In-Game)'}").classes("text-xs idsm-muted truncate")
 
                             p_cls = "bg-[#006FFF]/15 text-[#006FFF]" if players > 0 else "idsm-surface-muted idsm-muted"
                             with ui.row().classes(f"items-center gap-1 px-2.5 py-1 rounded-full shrink-0 {p_cls}") as p_pill:
@@ -1974,6 +2012,17 @@ def main_page(request: Request):
                 banner_prog.props(remove="indeterminate")
                 banner_prog.value = manager.update_status.get("progress", 0.0)
 
+        # Refresh instances banner automatically when Server_Master install or download state changes
+        cur_master = manager.is_master_installed()
+        cur_upd = bool(manager.update_status.get("is_updating"))
+        if cur_master != state["last_master_installed"] or (not cur_master and cur_upd != state["last_is_updating"]):
+            state["last_master_installed"] = cur_master
+            state["last_is_updating"] = cur_upd
+            if state["view"] == "instances":
+                instances_grid.refresh()
+            if state["selected_host"]:
+                detail_drawer_content.refresh()
+
         # Live-update compact Instance Cards without full DOM rebuild (only when Instances view is mounted)
         if state["view"] == "instances":
             for name, refs in list(state["card_refs"].items()):
@@ -1989,7 +2038,7 @@ def main_page(request: Request):
                 max_p = s.get("max_players", 8)
 
                 refs["dot"].style(f"background: {dot_hex};")
-                refs["st_lbl"].text = f"{status_text} · {d.get('save_file')}"
+                refs["st_lbl"].text = f"{status_text} · {d.get('save_file') or 'New World (In-Game)'}"
                 refs["p_lbl"].text = f"{players}/{max_p}"
                 p_cls = "items-center gap-1 px-2.5 py-1 rounded-full shrink-0 " + (
                     "bg-[#006FFF]/15 text-[#006FFF]" if players > 0 else "idsm-surface-muted idsm-muted"

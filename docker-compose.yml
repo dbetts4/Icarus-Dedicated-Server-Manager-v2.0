@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     labels:
       - "net.unraid.docker.webui=http://[IP]:[PORT:8080]"
+    # Required for kernel-mode Tailscale UDP (comment out if not using Tailscale and host lacks /dev/net/tun)
     cap_add:
       - NET_ADMIN
       - NET_RAW

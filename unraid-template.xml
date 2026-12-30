@@ -1,19 +1,19 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>IcarusDS-Manager</Name>
-  <Repository>yourusername/icarus-ds-manager:latest</Repository>
-  <Registry>https://hub.docker.com/r/yourusername/icarus-ds-manager/</Registry>
+  <Repository>idsm:latest</Repository>
+  <Registry/>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/yourusername/icarus-ds-manager/issues</Support>
-  <Project>https://github.com/yourusername/icarus-ds-manager</Project>
+  <Support>https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0/issues</Support>
+  <Project>https://github.com/dbetts4/Icarus-Dedicated-Server-Manager-v2.0</Project>
   <Overview>Icarus Dedicated Server Manager (IDSM) with a compact UniFi-inspired Web UI, zero-clone shared server binaries across multiple instances, live console logs, browser save upload/download, automated backups/restore, Discord webhooks, and optional built-in Tailscale remote access.</Overview>
   <Category>GameServers: Tools:Utilities Status:Stable</Category>
   <WebUI>http://[IP]:[PORT:8080]</WebUI>
   <TemplateURL/>
-  <Icon>https://raw.githubusercontent.com/yourusername/icarus-ds-manager/main/icon.png</Icon>
+  <Icon/>
   <ExtraParams>--cap-add=NET_ADMIN --cap-add=NET_RAW --device /dev/net/tun</ExtraParams>
   <PostArgs/>
   <CPUset/>
@@ -123,7 +123,7 @@
   <Config Name="Query Ports (UDP Range)" Target="27016-27025" Default="27016-27025" Mode="udp" Description="Pre-mapped UDP Query Port range supporting up to 10 simultaneous Icarus instances automatically" Type="Port" Display="always" Required="true" Mask="false">27016-27025</Config>
 
   <!-- Paths -->
-  <Config Name="Config &amp; Backups" Target="/config" Default="/mnt/user/appdata/icarus-manager/config" Mode="rw" Description="Stores host configs, backups, Wine prefix, and Tailscale state" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/config</Config>
+  <Config Name="Config &amp; Backups" Target="/config" Default="/mnt/user/appdata/icarus-manager/config" Mode="rw" Description="Stores host configs, backups, and Tailscale state" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/config</Config>
   <Config Name="Server Files (Shared)" Target="/server" Default="/mnt/user/appdata/icarus-manager/server" Mode="rw" Description="Stores single shared Server_Master (~10.5 GB) and lightweight Server_Instances shells" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/server</Config>
   <Config Name="Prospect Saves" Target="/saves" Default="/mnt/user/appdata/icarus-manager/saves" Mode="rw" Description="Prospect .json save files (also uploadable/downloadable directly in the Web UI)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/icarus-manager/saves</Config>
 
